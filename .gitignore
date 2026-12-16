@@ -1,0 +1,12 @@
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+*.spec
+node_modules/
+package-lock.json
+.DS_Store
+rembg-imgui-outputs/
+.python-version

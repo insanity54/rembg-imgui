@@ -1,0 +1,4 @@
+rembg>=2.0.0
+dearpygui>=2.3.0
+Pillow>=10.0.0
+pyinstaller>=6.0.0
