@@ -37,11 +37,11 @@ jobs:
         run: |
           # Set platform-specific add-data separator
           if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
-            ADD_DATA="icon.png;."
-            ICON_ARG="--icon=icon.ico"
+            ADD_DATA="logo.png;."
+            ICON_ARG="--icon=logo.ico"
           else
-            ADD_DATA="icon.png:."
-            ICON_ARG="--icon=icon.ico"
+            ADD_DATA="logo.png:."
+            ICON_ARG="--icon=logo.ico"
           fi
           pyinstaller --onefile --windowed $ICON_ARG --add-data "$ADD_DATA" main.py
 

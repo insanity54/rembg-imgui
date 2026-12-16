@@ -201,6 +201,9 @@ def main():
     dpg.create_context()
     dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
     dpg.set_global_font_scale(1.2)
+    # Set window icon from SVG converted to ICO/PNG
+    dpg.set_viewport_small_icon("logo.ico")
+    dpg.set_viewport_large_icon("logo.ico")
 
     with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600):
         # Drop target area: a child window with a border (rounded rectangle with thick dashed lines)
