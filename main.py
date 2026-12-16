@@ -262,13 +262,13 @@ def main():
     dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
     dpg.set_global_font_scale(1.2)
 
-    # Set window icon from logo.ico
-    logo_ico_path = os.path.join(BASE_DIR, "logo.ico")
-    if os.path.exists(logo_ico_path):
-        dpg.set_viewport_small_icon(logo_ico_path)
-        dpg.set_viewport_large_icon(logo_ico_path)
+    # Set window icon from logo.png (works on all platforms)
+    logo_png_path = os.path.join(BASE_DIR, "logo.png")
+    if os.path.exists(logo_png_path):
+        dpg.set_viewport_small_icon(logo_png_path)
+        dpg.set_viewport_large_icon(logo_png_path)
 
-    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600):
+    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600, no_title_bar=True, no_close=True, no_collapse=True):
         # Drop target area (a group with a draw rectangle for dashed border)
         with dpg.group(tag="##drop_area"):
             # Draw a rounded rectangle with thick dashed border using draw list
