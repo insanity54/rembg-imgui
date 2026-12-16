@@ -295,12 +295,6 @@ def main():
                          color=(200, 200, 200, 255))
             dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP",
                          color=(150, 150, 150, 255))
-            dpg.add_button(label="Remove Background",
-                           callback=start_processing,
-                           enabled=state["processing"] is False)
-
-        # Browse button
-        with dpg.group():
             dpg.add_button(label="Browse Image",
                            callback=browse_image)
 
