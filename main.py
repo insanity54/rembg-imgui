@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """rembg-imgui: A lightweight GUI for background removal using Dear PyGui and rembg."""
 
+import ctypes
 import os
-import threading
+import queue
 import tempfile
+import threading
 from pathlib import Path
 
 import dearpygui.dearpygui as dpg
@@ -12,6 +14,8 @@ import rembg
 
 VERSION = "0.1.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 
 
 def pil_to_dpg_bytes(pil_img):
@@ -22,86 +26,132 @@ def pil_to_dpg_bytes(pil_img):
     return flipped.tobytes("raw", "RGBA")
 
 
+# ── Cross-thread queues (drained on main thread each frame) ───────
+drop_queue = queue.Queue()
+result_queue = queue.Queue()
+
 # ── Global state ──────────────────────────────────────────────────
 state = {
     "input_image": None,
+    "input_image_path": None,
     "output_image": None,
     "processing": False,
 }
 
 
-# ── Drop callback ─────────────────────────────────────────────────
-def on_drop_callback(sender, data):
+# ── OS file drag & drop via GLFW's native drop callback ───────────
+# Dear PyGui's item drop_callback only works for internal widget
+# payloads. Native files dragged from the desktop are delivered by
+# GLFW (statically linked into Dear PyGui and its symbols exported),
+# so we hook glfwSetDropCallback directly via ctypes.
+DROPCALLBACK = ctypes.CFUNCTYPE(
+    None, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)
+)
+_glfw_drop_callback_ref = None
+
+
+def _glfw_drop_handler(window, count, paths):
+    try:
+        dropped = []
+        for i in range(count):
+            raw = paths[i]
+            if raw:
+                dropped.append(raw.decode("utf-8", errors="surrogateescape"))
+        if dropped:
+            drop_queue.put(dropped)
+    except Exception as exc:
+        print(f"Drop handler error: {exc}")
+
+
+def install_glfw_drop_handler():
+    """Register our callback with GLFW so OS file drops work."""
+    global _glfw_drop_callback_ref
+    try:
+        from dearpygui import _dearpygui
+
+        lib = ctypes.CDLL(_dearpygui.__file__)
+        lib.glfwGetCurrentContext.restype = ctypes.c_void_p
+        lib.glfwSetDropCallback.argtypes = [ctypes.c_void_p, DROPCALLBACK]
+        lib.glfwSetDropCallback.restype = ctypes.c_void_p
+
+        window = lib.glfwGetCurrentContext()
+        if not window:
+            print("Drag & drop: no active GLFW window found")
+            return False
+
+        _glfw_drop_callback_ref = DROPCALLBACK(_glfw_drop_handler)
+        lib.glfwSetDropCallback(window, _glfw_drop_callback_ref)
+        print("OS file drag & drop handler installed")
+        return True
+    except Exception as exc:
+        print(f"Drag & drop setup failed: {exc}")
+        return False
+
+
+# ── Image loading ────────────────────────────────────────────────
+def load_image_from_path(filepath):
+    """Load an image file and display it as the input preview."""
     global state
 
+    if not filepath:
+        return
+
+    filepath = str(filepath)
+    if not os.path.exists(filepath):
+        print(f"File not found: {filepath}")
+        return
+    if not filepath.lower().endswith(IMAGE_EXTENSIONS):
+        print(f"Unsupported file type: {filepath}")
+        return
+
+    try:
+        pil_img = Image.open(filepath)
+    except Exception as exc:
+        print(f"Failed to open {filepath}: {exc}")
+        return
+
+    state["input_image"] = pil_img
+    state["input_image_path"] = filepath
+    state["output_image"] = None
+    state["processing"] = False
+
+    raw_bytes = pil_to_dpg_bytes(pil_img)
+    w, h = pil_img.size
+
+    if dpg.does_item_exist("##input_texture"):
+        dpg.delete_item("##input_texture")
+    dpg.add_static_texture(w, h, raw_bytes, tag="##input_texture",
+                           parent="##texture_registry")
+
+    if dpg.does_item_exist("##input_img"):
+        dpg.delete_item("##input_img")
+    dpg.add_image("##input_texture", label="Input", tag="##input_img",
+                  parent="##image_area")
+
+    if dpg.does_item_exist("##output_img"):
+        dpg.delete_item("##output_img")
+    if dpg.does_item_exist("##output_texture"):
+        dpg.delete_item("##output_texture")
+
+    if dpg.does_item_exist("save_btn"):
+        dpg.configure_item("save_btn", enabled=False)
+
+    print(f"Loaded image: {filepath}")
+
+
+def process_dropped_files(paths):
+    """Handle files dropped from the OS file manager."""
     if state["processing"]:
         return
-
-    # Dear PyGui may pass app_data as a dict {"file_path_name": ...},
-    # a plain string path, or a list of paths depending on platform/version.
-    raw = ""
-    try:
-        if isinstance(data, dict):
-            raw = data.get("file_path_name", "")
-        elif isinstance(data, str):
-            raw = data
-        else:
-            raw = str(data)
-    except Exception as exc:
-        print(f"Drop callback: failed to read payload: {exc}")
-        return
-
-    if not raw:
-        print("Drop callback: no file path received")
-        return
-
-    filenames = raw if isinstance(raw, list) else [raw]
-    print(f"Drop callback received {len(filenames)} file(s): {filenames}")
-
-    for filepath in filenames:
-        filepath = str(filepath)
-        if not os.path.exists(filepath):
-            continue
-        if not filepath.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp")):
-            continue
-
-        try:
-            pil_img = Image.open(filepath)
-        except Exception as exc:
-            print(f"Failed to open {filepath}: {exc}")
-            continue
-
-        state["input_image"] = pil_img
-        state["input_image_path"] = filepath
-        state["output_image"] = None
-        state["processing"] = False
-
-        raw_bytes = pil_to_dpg_bytes(pil_img)
-        w, h = pil_img.size
-
-        with dpg.texture_registry(tag="##texture_registry"):
-            dpg.add_static_texture(w, h, raw_bytes, tag="##input_texture")
-
-        if dpg.does_item_exist("##input_img"):
-            dpg.delete_item("##input_img")
-
-        dpg.add_image(
-            "##input_texture",
-            label="Input",
-            tag="##input_img",
-            parent="##image_area",
-        )
-
-        if dpg.does_item_exist("##output_img"):
-            dpg.delete_item("##output_img")
-
-        print(f"Loaded image: {filepath}")
+    for path in paths:
+        if path.lower().endswith(IMAGE_EXTENSIONS):
+            load_image_from_path(path)
+            return
+    print(f"Dropped file(s) not supported: {paths}")
 
 
-# ── Browse image callback ───────────────────────────────────────
+# ── Browse image callback ────────────────────────────────────────
 def browse_image(sender, data):
-    global state
-
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -114,63 +164,40 @@ def browse_image(sender, data):
             filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp")],
         )
         root.destroy()
-        if filepath and os.path.exists(filepath):
-            pil_img = Image.open(filepath)
-            state["input_image"] = pil_img
-            state["input_image_path"] = filepath
-            state["output_image"] = None
-            state["processing"] = False
-
-            raw_bytes = pil_to_dpg_bytes(pil_img)
-            w, h = pil_img.size
-
-            with dpg.texture_registry(tag="##texture_registry"):
-                dpg.add_static_texture(w, h, raw_bytes, tag="##input_texture")
-
-            if dpg.does_item_exist("##input_img"):
-                dpg.delete_item("##input_img")
-
-            dpg.add_image(
-                "##input_texture",
-                label="Input",
-                tag="##input_img",
-                parent="##image_area",
-            )
-
-            print(f"Loaded image: {filepath}")
-    except Exception as e:
-        print(f"Failed to load image: {e}")
+        if filepath:
+            load_image_from_path(filepath)
+    except Exception as exc:
+        print(f"Browse error: {exc}")
 
 
-# ── Background removal function ───────────────────────────────────
-def remove_background(input_path, callback):
-    """Remove background using rembg in a background thread."""
+# ── Background removal (runs in worker thread) ───────────────────
+def remove_background(input_path):
+    """Remove background using rembg; result is delivered via result_queue."""
     try:
         with open(input_path, "rb") as f:
             input_data = f.read()
 
         output_data = rembg.remove(input_data)
 
-        # Save to temporary file
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp.write(output_data)
             temp_output_path = tmp.name
 
-        callback(success=True, output_path=temp_output_path)
-    except Exception as e:
-        callback(success=False, error=str(e))
+        result_queue.put((True, temp_output_path, None))
+    except Exception as exc:
+        result_queue.put((False, None, str(exc)))
 
 
-# ── Processing completion callback ───────────────────────────────
+# ── Processing completion (main thread) ──────────────────────────
 def on_processing_complete(success, output_path=None, error=None):
     global state
 
     state["processing"] = False
 
-    if dpg.does_item_exist("progress_bar"):
-        dpg.delete_item("progress_bar")
-    if dpg.does_item_exist("progress_text"):
-        dpg.delete_item("progress_text")
+    if dpg.does_item_exist("##progress_area"):
+        dpg.configure_item("##progress_area", show=False)
+    if dpg.does_item_exist("remove_btn"):
+        dpg.configure_item("remove_btn", enabled=True)
 
     if success and output_path:
         try:
@@ -180,41 +207,39 @@ def on_processing_complete(success, output_path=None, error=None):
             raw_bytes = pil_to_dpg_bytes(output_img)
             w, h = output_img.size
 
-            with dpg.texture_registry(tag="##texture_registry"):
-                dpg.add_static_texture(w, h, raw_bytes, tag="##output_texture")
+            if dpg.does_item_exist("##output_texture"):
+                dpg.delete_item("##output_texture")
+            dpg.add_static_texture(w, h, raw_bytes, tag="##output_texture",
+                                   parent="##texture_registry")
 
             if dpg.does_item_exist("##output_img"):
                 dpg.delete_item("##output_img")
+            dpg.add_image("##output_texture", label="Output", tag="##output_img",
+                          parent="##image_area")
 
-            dpg.add_image(
-                "##output_texture",
-                label="Output",
-                tag="##output_img",
-                parent="##image_area",
-            )
+            if dpg.does_item_exist("save_btn"):
+                dpg.configure_item("save_btn", enabled=True)
 
             out_dir = Path.home() / "rembg-imgui-outputs"
             out_dir.mkdir(exist_ok=True)
-            final_name = Path(output_path).name
-            final_path = out_dir / f"output_{final_name}"
+            final_path = out_dir / f"output_{Path(output_path).name}"
             output_img.save(final_path)
             print(f"Saved output to: {final_path}")
 
-            # Cleanup temp file
             try:
                 os.unlink(output_path)
             except OSError:
                 pass
 
-        except Exception as e:
-            print(f"Error loading output image: {e}")
+        except Exception as exc:
+            print(f"Error loading output image: {exc}")
             state["output_image"] = None
 
     elif error:
         print(f"Error during processing: {error}")
 
 
-# ── Start processing (background thread) ──────────────────────────
+# ── Start processing ─────────────────────────────────────────────
 def start_processing():
     global state
 
@@ -223,28 +248,21 @@ def start_processing():
 
     state["processing"] = True
 
-    if not dpg.does_item_exist("progress_bar"):
-        dpg.add_progress_bar(
-            tag="progress_bar",
-            parent="##main_window",
-            width=300,
-            default_value=-1.0,  # indeterminate spinning bar
-        )
-    if not dpg.does_item_exist("progress_text"):
-        dpg.add_text("Processing...", tag="progress_text", parent="##main_window")
-
-    dpg.set_value("progress_bar", 0.0)
-    dpg.set_item_label("progress_text", "Processing...")
+    if dpg.does_item_exist("##progress_area"):
+        dpg.configure_item("##progress_area", show=True)
+    if dpg.does_item_exist("progress_text"):
+        dpg.set_value("progress_text", "Processing...")
+    if dpg.does_item_exist("remove_btn"):
+        dpg.configure_item("remove_btn", enabled=False)
 
     input_path = state.get("input_image_path")
     if input_path:
         threading.Thread(
-            target=lambda: remove_background(input_path, on_processing_complete),
-            daemon=True,
+            target=remove_background, args=(input_path,), daemon=True
         ).start()
 
 
-# ── Save output via dialog ────────────────────────────────────────
+# ── Save output via dialog ───────────────────────────────────────
 def save_output():
     global state
 
@@ -267,42 +285,57 @@ def save_output():
         if filepath:
             state["output_image"].save(filepath)
             print(f"Saved to: {filepath}")
-    except Exception as e:
-        print(f"Save error: {e}")
+    except Exception as exc:
+        print(f"Save error: {exc}")
 
 
-# ── Main UI ───────────────────────────────────────────────────────
+# ── Queue draining (main thread) ─────────────────────────────────
+def drain_queues():
+    while True:
+        try:
+            paths = drop_queue.get_nowait()
+        except queue.Empty:
+            break
+        process_dropped_files(paths)
+
+    while True:
+        try:
+            success, output_path, error = result_queue.get_nowait()
+        except queue.Empty:
+            break
+        on_processing_complete(success, output_path, error)
+
+
+# ── Main UI ──────────────────────────────────────────────────────
 def main():
     dpg.create_context()
     dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
     dpg.set_global_font_scale(1.2)
 
-    # Set window icon from logo.png (works on all platforms)
+    # Set window icon from logo.png (renders on Linux/macOS/Windows)
     logo_png_path = os.path.join(BASE_DIR, "logo.png")
     if os.path.exists(logo_png_path):
         dpg.set_viewport_small_icon(logo_png_path)
         dpg.set_viewport_large_icon(logo_png_path)
 
-    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600, no_title_bar=True, no_close=True, no_collapse=True):
-        # Drop target area (a group with a draw rectangle for dashed border)
+    with dpg.texture_registry(tag="##texture_registry"):
+        pass
+
+    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600,
+                    no_title_bar=True, no_close=True, no_collapse=True):
+        # Drop target area
         with dpg.group(tag="##drop_area"):
-            # Draw a rounded rectangle with thick dashed border using draw list
-            # For simplicity, just add the border-white image as background
             border_png_path = os.path.join(BASE_DIR, "border-white.png")
             if os.path.exists(border_png_path):
                 from PIL import Image as PILImage
                 border_img = PILImage.open(border_png_path)
                 bw, bh = border_img.size
                 border_raw = pil_to_dpg_bytes(border_img)
-                with dpg.texture_registry(tag="##border_texture"):
-                    dpg.add_static_texture(bw, bh, border_raw, tag="##border_bg", parent="##border_texture")
-                dpg.add_image(
-                    "##border_bg",
-                    tag="##border_bg_widget",
-                    parent="##drop_area",
-                    width=bw, height=bh,
-                    pos=(0, 0),
-                )
+                dpg.add_static_texture(bw, bh, border_raw, tag="##border_bg",
+                                       parent="##texture_registry")
+                dpg.add_image("##border_bg", tag="##border_bg_widget",
+                              parent="##drop_area", width=bw, height=bh,
+                              pos=(0, 0))
             else:
                 dpg.add_text("(border image missing)")
 
@@ -310,34 +343,34 @@ def main():
                          color=(200, 200, 200, 255))
             dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP",
                          color=(150, 150, 150, 255))
-            dpg.add_button(label="Browse Image",
-                           callback=browse_image)
+            dpg.add_button(label="Browse Image", callback=browse_image)
 
         # Image display area
         with dpg.group(tag="##image_area"):
-            pass  # Images added dynamically
+            pass
 
-        # Progress bar (shown during processing)
+        # Progress area (shown during processing)
         with dpg.group(tag="##progress_area", show=False):
-            dpg.add_progress_bar(tag="progress_bar", parent="##main_window", width=300)
-            dpg.add_text("Ready", tag="progress_text", parent="##main_window")
+            dpg.add_text("Processing...", tag="progress_text")
+            dpg.add_progress_bar(tag="progress_bar", width=300, default_value=-1.0)
 
         # Buttons
         with dpg.group(tag="##buttons", horizontal=True):
-            dpg.add_button(label="Remove Background",
-                           callback=start_processing,
-                           enabled=state["processing"] is False)
-            dpg.add_button(label="Save As...",
-                           callback=save_output,
-                           enabled=state["output_image"] is not None)
-
-    # Enable drag & drop on the drop area group
-    dpg.set_item_payload_type("##drop_area", "image")
-    dpg.set_item_drop_callback("##drop_area", on_drop_callback)
+            dpg.add_button(label="Remove Background", tag="remove_btn",
+                           callback=start_processing)
+            dpg.add_button(label="Save As...", tag="save_btn",
+                           callback=save_output, enabled=False)
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
-    dpg.start_dearpygui()
+
+    # Hook native OS drag & drop after the GLFW window/context exists
+    install_glfw_drop_handler()
+
+    while dpg.is_dearpygui_running():
+        dpg.render_dearpygui_frame()
+        drain_queues()
+
     dpg.destroy_context()
 
 
