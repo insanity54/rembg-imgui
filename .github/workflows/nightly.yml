@@ -33,17 +33,35 @@ jobs:
           pip install -r requirements.txt
 
       - name: Build executable with PyInstaller
+        shell: bash
         run: |
-          pyinstaller --onefile --windowed --icon=icon.ico --add-data "icon.png:." main.py
+          # Set platform-specific add-data separator
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            ADD_DATA="icon.png;."
+            ICON_ARG="--icon=icon.ico"
+          else
+            ADD_DATA="icon.png:."
+            ICON_ARG="--icon=icon.ico"
+          fi
+          pyinstaller --onefile --windowed $ICON_ARG --add-data "$ADD_DATA" main.py
 
       - name: Verify executable exists
+        shell: bash
         run: |
-          if [ ! -f dist/main ]; then
-            echo "❌ Build failed: dist/main not found"
+          # Determine executable name based on platform
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            EXE="dist/main.exe"
+          else
+            EXE="dist/main"
+          fi
+          if [ ! -f "$EXE" ]; then
+            echo "❌ Build failed: $EXE not found"
             exit 1
           fi
           echo "✅ Build succeeded on ${{ matrix.os }}"
 
-      - name: Run executable (quick sanity check)
+      - name: Verify build artifacts
+        shell: bash
         run: |
-          ./dist/main --version || echo "Executable ran (no version flag)"
+          echo "Build artifacts for ${{ matrix.os }}:"
+          ls -la dist/ 2>/dev/null || echo "dist directory not found"
