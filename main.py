@@ -37,11 +37,26 @@ def on_drop_callback(sender, data):
     if state["processing"]:
         return
 
-    raw = data.get("file_path_name", "")
+    # Dear PyGui may pass app_data as a dict {"file_path_name": ...},
+    # a plain string path, or a list of paths depending on platform/version.
+    raw = ""
+    try:
+        if isinstance(data, dict):
+            raw = data.get("file_path_name", "")
+        elif isinstance(data, str):
+            raw = data
+        else:
+            raw = str(data)
+    except Exception as exc:
+        print(f"Drop callback: failed to read payload: {exc}")
+        return
+
     if not raw:
+        print("Drop callback: no file path received")
         return
 
     filenames = raw if isinstance(raw, list) else [raw]
+    print(f"Drop callback received {len(filenames)} file(s): {filenames}")
 
     for filepath in filenames:
         filepath = str(filepath)
