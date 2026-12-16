@@ -86,36 +86,42 @@ def on_drop_callback(sender, data):
         print(f"Loaded image: {filepath}")
 
 
-# ── Start processing (background thread) ──────────────────────────
-def start_processing():
+# ── Browse image callback ───────────────────────────────────────
+def browse_image(sender, data):
     global state
 
-    if state["processing"] or state["input_image"] is None:
-        return
-
-    state["processing"] = True
-
-    if not dpg.does_item_exist("progress_bar"):
-        dpg.add_progress_bar(
-            tag="progress_bar",
-            parent="##main_window",
-            width=300,
-            default_value=-1.0,  # indeterminate spinning bar
+    try:
+        from tkinter import filedialog
+        filepath = filedialog.askopenfilename(
+            defaultextension=".png",
+            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp")],
         )
-    if not dpg.does_item_exist("progress_text"):
-        dpg.add_text("Processing...", tag="progress_text", parent="##main_window")
+        if filepath and os.path.exists(filepath):
+            pil_img = Image.open(filepath)
+            state["input_image"] = pil_img
+            state["input_image_path"] = filepath
+            state["output_image"] = None
+            state["processing"] = False
 
-    dpg.set_value("progress_bar", 0.0)
-    dpg.set_item_label("progress_text", "Processing...")
+            raw_bytes = pil_to_rgba_bytes(pil_img)
+            w, h = pil_img.size
 
-    # Run rembg in background thread
-    input_path = state.get("input_image_path")
-    if input_path:
-        threading.Thread(
-            target=remove_background,
-            args=(input_path, on_processing_complete),
-            daemon=True,
-        ).start()
+            with dpg.texture_registry(tag="##texture_registry"):
+                dpg.add_static_texture(w, h, raw_bytes, tag="##input_texture")
+
+            if dpg.does_item_exist("##input_img"):
+                dpg.delete_item("##input_img")
+
+            dpg.add_image(
+                "##input_texture",
+                label="Input",
+                tag="##input_img",
+                parent="##image_area",
+            )
+
+            print(f"Loaded image: {filepath}")
+    except Exception as e:
+        print(f"Failed to load image: {e}")
 
 
 # ── Background removal function ───────────────────────────────────
@@ -137,7 +143,7 @@ def remove_background(input_path, callback):
         callback(success=False, error=str(e))
 
 
-# ── Complete processing ───────────────────────────────────────────
+# ── Processing completion callback ───────────────────────────────
 def on_processing_complete(success, output_path=None, error=None):
     global state
 
@@ -190,7 +196,85 @@ def on_processing_complete(success, output_path=None, error=None):
         print(f"Error during processing: {error}")
 
 
-# ── Save output via dialog ────────────────────────────────────────
+# ── Main UI ───────────────────────────────────────────────────────
+def main():
+    dpg.create_context()
+    dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
+    dpg.set_global_font_scale(1.2)
+
+    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600):
+        # Drop target area: a child window with a border (rounded rectangle with thick dashed lines)
+        with dpg.child_window(parent="##main_window", tag="##drop_area_frame", 
+                             width=800, height=400, border=True,
+                             menubar=False):
+            dpg.add_text("Drag & drop an image here to remove its background",
+                         color=(200, 200, 200, 255))
+            dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP",
+                         color=(150, 150, 150, 255))
+            dpg.add_button(label="Remove Background",
+                           callback=start_processing,
+                           enabled=state["processing"] is False)
+            dpg.add_button(label="Browse Image",
+                           callback=browse_image)
+
+        # Image display area
+        with dpg.group(tag="##image_area"):
+            pass  # Images added dynamically
+
+        # Progress bar (shown during processing)
+        with dpg.group(tag="##progress_area", show=False):
+            dpg.add_progress_bar(tag="progress_bar", parent="##main_window", width=300)
+            dpg.add_text("Ready", tag="progress_text", parent="##main_window")
+
+        # Buttons
+        with dpg.group(tag="##buttons", horizontal=True):
+            dpg.add_button(label="Remove Background",
+                           callback=start_processing,
+                           enabled=state["processing"] is False)
+            dpg.add_button(label="Save As...",
+                           callback=save_output,
+                           enabled=state["output_image"] is not None)
+
+    # Enable drag & drop on the drop area child window
+    dpg.set_item_payload_type("##drop_area_frame", "image")
+    dpg.set_item_drop_callback("##drop_area_frame", on_drop_callback)
+
+    dpg.setup_dearpygui()
+    dpg.show_viewport()
+    dpg.start_dearpygui()
+    dpg.destroy_context()
+
+
+# ── Helper functions ─────────────────────────────────────────────
+def start_processing():
+    global state
+
+    if state["processing"] or state["input_image"] is None:
+        return
+
+    state["processing"] = True
+
+    if not dpg.does_item_exist("progress_bar"):
+        dpg.add_progress_bar(
+            tag="progress_bar",
+            parent="##main_window",
+            width=300,
+            default_value=-1.0,  # indeterminate spinning bar
+        )
+    if not dpg.does_item_exist("progress_text"):
+        dpg.add_text("Processing...", tag="progress_text", parent="##main_window")
+
+    dpg.set_value("progress_bar", 0.0)
+    dpg.set_item_label("progress_text", "Processing...")
+
+    input_path = state.get("input_image_path")
+    if input_path:
+        threading.Thread(
+            target=lambda: remove_background(input_path, on_processing_complete),
+            daemon=True,
+        ).start()
+
+
 def save_output():
     global state
 
@@ -210,26 +294,5 @@ def save_output():
         print(f"Save error: {e}")
 
 
-# ── Main ──────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    dpg.create_context()
-    dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
-    dpg.set_global_font_scale(1.2)
-
-    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600):
-        with dpg.group(tag="##drop_area", payload_type="image"):
-            dpg.add_text("Drag & drop an image here to remove its background")
-            dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP")
-            dpg.add_button(label="Remove Background", callback=start_processing)
-        with dpg.group(tag="##image_area"):
-            pass
-        with dpg.group(tag="##progress_area", show=False):
-            dpg.add_progress_bar(tag="progress_bar", parent="##main_window", width=300)
-            dpg.add_text("Ready", tag="progress_text", parent="##main_window")
-        with dpg.group(tag="##buttons", horizontal=True):
-            dpg.add_button(label="Remove Background", callback=start_processing)
-            dpg.add_button(label="Save As...", callback=save_output)
-
-    dpg.setup_dearpygui()
-    dpg.show_viewport()
-    dpg.start_dearpygui()
+    main()
