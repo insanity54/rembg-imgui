@@ -16,6 +16,15 @@ VERSION = "0.1.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+PREVIEW_MAX_SIZE = 100
+
+
+def preview_size(width, height, max_size=PREVIEW_MAX_SIZE):
+    """Return (w, h) scaled to fit within max_size while keeping aspect ratio."""
+    if width <= 0 or height <= 0:
+        return max_size, max_size
+    scale = min(max_size / width, max_size / height)
+    return max(1, int(round(width * scale))), max(1, int(round(height * scale)))
 
 
 def pil_to_dpg_bytes(pil_img):
@@ -125,8 +134,9 @@ def load_image_from_path(filepath):
 
     if dpg.does_item_exist("##input_img"):
         dpg.delete_item("##input_img")
+    pw, ph = preview_size(w, h)
     dpg.add_image("##input_texture", label="Input", tag="##input_img",
-                  parent="##image_area")
+                  parent="##image_area", width=pw, height=ph)
 
     if dpg.does_item_exist("##output_img"):
         dpg.delete_item("##output_img")
@@ -214,8 +224,9 @@ def on_processing_complete(success, output_path=None, error=None):
 
             if dpg.does_item_exist("##output_img"):
                 dpg.delete_item("##output_img")
+            pw, ph = preview_size(w, h)
             dpg.add_image("##output_texture", label="Output", tag="##output_img",
-                          parent="##image_area")
+                          parent="##image_area", width=pw, height=ph)
 
             if dpg.does_item_exist("save_btn"):
                 dpg.configure_item("save_btn", enabled=True)
