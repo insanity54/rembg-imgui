@@ -4,7 +4,8 @@ A lightweight GUI application for background removal using Dear PyGui (ImGui) an
 
 ## Features
 
-- Drag & drop images to remove their background
+- Drag & drop images to remove their background (PNG, JPG, JPEG, WebP, BMP, AVIF)
+- Automatic background removal on image load
 - Progress bar during processing (indeterminate spinning bar)
 - Save output images
 - Portable executables via PyInstaller (Windows, macOS, Linux)
@@ -29,7 +30,7 @@ Use PyInstaller to create portable executables:
 
 ```bash
 pip install pyinstaller
-pyinstaller --onefile --windowed --icon=icon.ico --add-data "icon.png:." main.py
+pyinstaller --onefile --windowed --icon=logo.ico --copy-metadata pymatting --add-data "logo.png:." --add-data "border-white.png:." main.py
 ```
 
 Output in `dist/`.
@@ -40,6 +41,7 @@ Output in `dist/`.
 - `rembg`
 - `dearpygui`
 - `Pillow`
+- `pillow-avif-plugin`
 
 ## Development
 

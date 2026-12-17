@@ -13,10 +13,15 @@ import numpy as np
 from PIL import Image
 import rembg
 
+try:
+    import pillow_avif  # noqa: F401  (registers the AVIF plugin with Pillow)
+except ImportError:
+    pass
+
 VERSION = "0.1.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
 PREVIEW_MAX_SIZE = 100
 
 
@@ -96,7 +101,7 @@ def _glfw_drop_handler(window, count, paths):
         if dropped:
             drop_queue.put(dropped)
     except Exception as exc:
-        print(f"Drop handler error: {exc}")
+        print(f"Drop handler error: {exc}", flush=True)
 
 
 def install_glfw_drop_handler():
@@ -112,15 +117,15 @@ def install_glfw_drop_handler():
 
         window = lib.glfwGetCurrentContext()
         if not window:
-            print("Drag & drop: no active GLFW window found")
+            print("Drag & drop: no active GLFW window found", flush=True)
             return False
 
         _glfw_drop_callback_ref = DROPCALLBACK(_glfw_drop_handler)
         lib.glfwSetDropCallback(window, _glfw_drop_callback_ref)
-        print("OS file drag & drop handler installed")
+        print("OS file drag & drop handler installed", flush=True)
         return True
     except Exception as exc:
-        print(f"Drag & drop setup failed: {exc}")
+        print(f"Drag & drop setup failed: {exc}", flush=True)
         return False
 
 
@@ -176,7 +181,7 @@ def load_image_from_path(filepath):
     if dpg.does_item_exist("save_btn"):
         dpg.configure_item("save_btn", enabled=False)
 
-    print(f"Loaded image: {filepath}")
+    print(f"Loaded image: {filepath}", flush=True)
 
     # Automatically remove the background as soon as an image is added
     start_processing()
@@ -204,7 +209,7 @@ def browse_image(sender, data):
         root.attributes("-topmost", True)
         filepath = filedialog.askopenfilename(
             title="Select image",
-            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp")],
+            filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp *.avif")],
         )
         root.destroy()
         if filepath:
@@ -268,7 +273,7 @@ def on_processing_complete(success, output_path=None, error=None):
             out_dir.mkdir(exist_ok=True)
             final_path = out_dir / f"output_{Path(output_path).name}"
             output_img.save(final_path)
-            print(f"Saved output to: {final_path}")
+            print(f"Saved output to: {final_path}", flush=True)
 
             try:
                 os.unlink(output_path)
@@ -321,7 +326,8 @@ def save_output():
         filepath = filedialog.asksaveasfilename(
             title="Save image",
             defaultextension=".png",
-            filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg")],
+            filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
+                       ("AVIF Image", "*.avif")],
         )
         root.destroy()
         if filepath:
@@ -383,7 +389,7 @@ def main():
 
             dpg.add_text("Drag & drop an image here to remove its background",
                          color=(200, 200, 200, 255))
-            dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP",
+            dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP, AVIF",
                          color=(150, 150, 150, 255))
             dpg.add_button(label="Browse Image", callback=browse_image)
 
