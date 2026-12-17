@@ -126,8 +126,12 @@ def install_glfw_drop_handler():
 
 # ── Image loading ────────────────────────────────────────────────
 def load_image_from_path(filepath):
-    """Load an image file and display it as the input preview."""
+    """Load an image file, display it, and immediately remove its background."""
     global state
+
+    if state["processing"]:
+        print("Still processing previous image, ignoring new image")
+        return
 
     if not filepath:
         return
@@ -173,6 +177,9 @@ def load_image_from_path(filepath):
         dpg.configure_item("save_btn", enabled=False)
 
     print(f"Loaded image: {filepath}")
+
+    # Automatically remove the background as soon as an image is added
+    start_processing()
 
 
 def process_dropped_files(paths):
@@ -232,8 +239,6 @@ def on_processing_complete(success, output_path=None, error=None):
 
     if dpg.does_item_exist("##progress_area"):
         dpg.configure_item("##progress_area", show=False)
-    if dpg.does_item_exist("remove_btn"):
-        dpg.configure_item("remove_btn", enabled=True)
 
     if success and output_path:
         try:
@@ -291,8 +296,6 @@ def start_processing():
         dpg.configure_item("##progress_area", show=True)
     if dpg.does_item_exist("progress_text"):
         dpg.set_value("progress_text", "Processing...")
-    if dpg.does_item_exist("remove_btn"):
-        dpg.configure_item("remove_btn", enabled=False)
 
     input_path = state.get("input_image_path")
     if input_path:
@@ -395,8 +398,6 @@ def main():
 
         # Buttons
         with dpg.group(tag="##buttons", horizontal=True):
-            dpg.add_button(label="Remove Background", tag="remove_btn",
-                           callback=start_processing)
             dpg.add_button(label="Save As...", tag="save_btn",
                            callback=save_output, enabled=False)
 
