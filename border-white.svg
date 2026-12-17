@@ -1,51 +1,6 @@
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<!-- Created with Inkscape (http://www.inkscape.org/) -->
-
-<svg
-   width="77.420525mm"
-   height="77.431717mm"
-   viewBox="0 0 77.420525 77.431717"
-   version="1.1"
-   id="svg1"
-   inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
-   sodipodi:docname="border-white.svg"
-   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
-   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
-   xmlns="http://www.w3.org/2000/svg"
-   xmlns:svg="http://www.w3.org/2000/svg">
-  <sodipodi:namedview
-     id="namedview1"
-     pagecolor="#ffffff"
-     bordercolor="#000000"
-     borderopacity="0.25"
-     inkscape:showpageshadow="2"
-     inkscape:pageopacity="0.0"
-     inkscape:pagecheckerboard="0"
-     inkscape:deskcolor="#d1d1d1"
-     inkscape:document-units="mm"
-     inkscape:zoom="0.68061167"
-     inkscape:cx="160.88469"
-     inkscape:cy="223.32852"
-     inkscape:window-width="1920"
-     inkscape:window-height="1015"
-     inkscape:window-x="0"
-     inkscape:window-y="0"
-     inkscape:window-maximized="1"
-     inkscape:current-layer="layer1" />
-  <defs
-     id="defs1" />
-  <g
-     inkscape:label="Layer 1"
-     inkscape:groupmode="layer"
-     id="layer1"
-     transform="translate(-62.753925,-89.577223)">
-    <rect
-       style="fill:none;stroke:#ffffff;stroke-width:2;stroke-linejoin:round;stroke-dasharray:6, 2;stroke-dashoffset:0;stroke-opacity:1"
-       id="rect1"
-       width="75.416229"
-       height="75.416229"
-       x="63.753925"
-       y="90.577225"
-       ry="2.5467565" />
-  </g>
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="720" height="160" viewBox="0 0 720 160" xmlns="http://www.w3.org/2000/svg">
+  <rect x="4" y="4" width="712" height="152" rx="12" ry="12"
+        fill="none" stroke="#ffffff" stroke-width="8"
+        stroke-linejoin="round" stroke-dasharray="22, 8" stroke-dashoffset="0"/>
 </svg>

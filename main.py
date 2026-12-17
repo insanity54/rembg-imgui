@@ -24,6 +24,16 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
 PREVIEW_MAX_SIZE = 100
+QUEUE_THUMB_SIZE = 64
+
+# Drop area border layout (border-white.png is 720x160 with an 8px stroke)
+DROP_GROUP_WIDTH = 780
+BORDER_WIDTH = 720
+BORDER_HEIGHT = 160
+BORDER_X = (DROP_GROUP_WIDTH - BORDER_WIDTH) // 2
+DROP_MARGIN = 32  # 2em at the default font scale (16px * 2)
+DROP_CONTENT_X = BORDER_X + 8 + DROP_MARGIN
+DROP_CONTENT_Y = 8 + DROP_MARGIN
 
 
 def preview_size(width, height, max_size=PREVIEW_MAX_SIZE):
@@ -180,6 +190,27 @@ def unique_output_path(out_dir, input_path):
     return candidate
 
 
+def add_result_row(input_path, saved_output_path, output_img):
+    """Add a completed result row with thumbnail and its own Save As button."""
+    thumb = output_img.copy()
+    thumb.thumbnail((48, 48))
+    tw, th = thumb.size
+    raw_bytes = pil_to_dpg_bytes(thumb)
+
+    tex_tag = unique_tag("##result_texture")
+    row_tag = unique_tag("##result_row")
+    thumb_tag = unique_tag("##result_thumb")
+    btn_tag = unique_tag("##result_save_btn")
+
+    dpg.add_static_texture(tw, th, raw_bytes, tag=tex_tag,
+                           parent="##texture_registry")
+    with dpg.group(tag=row_tag, parent="##results_area", horizontal=True):
+        dpg.add_image(tex_tag, tag=thumb_tag, width=tw, height=th)
+        dpg.add_text(Path(input_path).name)
+        dpg.add_button(label="Save As...", tag=btn_tag,
+                       callback=save_output, user_data=str(saved_output_path))
+
+
 # ── Image queue ──────────────────────────────────────────────────
 def update_progress_text():
     if not dpg.does_item_exist("progress_text"):
@@ -187,11 +218,44 @@ def update_progress_text():
     current = state.get("current_path")
     if not current:
         return
-    remaining = len(state["queue"])
-    msg = f"Processing {Path(current).name}..."
-    if remaining:
-        msg += f" ({remaining} more queued)"
-    dpg.set_value("progress_text", msg)
+    dpg.set_value("progress_text", f"Processing {Path(current).name}...")
+
+
+def add_queue_thumbnail(path):
+    """Create a thumbnail widget for a queued image.
+
+    Returns a queue entry dict, or None if the image cannot be opened.
+    """
+    try:
+        with Image.open(path) as im:
+            thumb = im.copy()
+        thumb.thumbnail((QUEUE_THUMB_SIZE, QUEUE_THUMB_SIZE))
+    except Exception as exc:
+        print(f"Failed to open {path}: {exc}", flush=True)
+        return None
+
+    tw, th = thumb.size
+    raw_bytes = pil_to_dpg_bytes(thumb)
+    tex_tag = unique_tag("##queue_texture")
+    img_tag = unique_tag("##queue_img")
+
+    dpg.add_static_texture(tw, th, raw_bytes, tag=tex_tag,
+                           parent="##texture_registry")
+    dpg.add_image(tex_tag, tag=img_tag, parent="##queue_area",
+                  width=tw, height=th)
+    return {"path": path, "tex_tag": tex_tag, "img_tag": img_tag}
+
+
+def remove_queue_thumbnail(entry):
+    """Remove a queue entry's thumbnail widgets."""
+    if not entry:
+        return
+    img_tag = entry.get("img_tag")
+    if img_tag and dpg.does_item_exist(img_tag):
+        dpg.delete_item(img_tag)
+    tex_tag = entry.get("tex_tag")
+    if tex_tag and dpg.does_item_exist(tex_tag):
+        dpg.delete_item(tex_tag)
 
 
 def enqueue_images(paths):
@@ -205,7 +269,10 @@ def enqueue_images(paths):
         if not path.lower().endswith(IMAGE_EXTENSIONS):
             print(f"Unsupported file type: {path}", flush=True)
             continue
-        state["queue"].append(path)
+        entry = add_queue_thumbnail(path)
+        if entry is None:
+            continue
+        state["queue"].append(entry)
         added += 1
 
     if not added:
@@ -238,7 +305,9 @@ def process_next_in_queue():
         return
 
     while state["queue"]:
-        filepath = state["queue"].popleft()
+        entry = state["queue"].popleft()
+        remove_queue_thumbnail(entry)
+        filepath = entry["path"]
         try:
             pil_img = Image.open(filepath)
         except Exception as exc:
@@ -325,14 +394,13 @@ def on_processing_complete(input_path, success, output_path=None, error=None):
             state["output_image"] = output_img
             set_output_preview(output_img)
 
-            if dpg.does_item_exist("save_btn"):
-                dpg.configure_item("save_btn", enabled=True)
-
             out_dir = Path.home() / "rembg-imgui-outputs"
             out_dir.mkdir(exist_ok=True)
             final_path = unique_output_path(out_dir, input_path)
             output_img.save(final_path)
             print(f"Saved output to: {final_path}", flush=True)
+
+            add_result_row(input_path, final_path, output_img)
 
             try:
                 os.unlink(output_path)
@@ -351,10 +419,10 @@ def on_processing_complete(input_path, success, output_path=None, error=None):
 
 
 # ── Save output via dialog ───────────────────────────────────────
-def save_output():
-    global state
-
-    if state["output_image"] is None:
+def save_output(sender=None, app_data=None, user_data=None):
+    source_path = user_data
+    if not source_path or not os.path.exists(str(source_path)):
+        print(f"Save error: missing output file: {source_path}", flush=True)
         return
 
     try:
@@ -366,13 +434,18 @@ def save_output():
         root.attributes("-topmost", True)
         filepath = filedialog.asksaveasfilename(
             title="Save image",
+            initialfile=Path(source_path).name,
             defaultextension=".png",
             filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
                        ("AVIF Image", "*.avif")],
         )
         root.destroy()
         if filepath:
-            state["output_image"].save(filepath)
+            img = Image.open(source_path)
+            ext = os.path.splitext(filepath)[1].lower()
+            if ext in (".jpg", ".jpeg") and img.mode in ("RGBA", "LA"):
+                img = img.convert("RGB")
+            img.save(filepath)
             print(f"Saved to: {filepath}", flush=True)
     except Exception as exc:
         print(f"Save error: {exc}", flush=True)
@@ -398,7 +471,7 @@ def drain_queues():
 # ── Main UI ──────────────────────────────────────────────────────
 def main():
     dpg.create_context()
-    dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=600)
+    dpg.create_viewport(title=f"rembg-imgui {VERSION}", width=800, height=760)
     dpg.set_global_font_scale(1.2)
 
     # Set window icon from logo.png (renders on Linux/macOS/Windows)
@@ -410,29 +483,37 @@ def main():
     with dpg.texture_registry(tag="##texture_registry"):
         pass
 
-    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=600,
+    with dpg.window(label="rembg-imgui", tag="##main_window", width=800, height=760,
                     no_title_bar=True, no_close=True, no_collapse=True):
         # Drop target area
         with dpg.group(tag="##drop_area"):
+            # Reserve layout space without giving the group explicit
+            # width/height (which makes Dear PyGui stretch child buttons).
+            dpg.add_spacer(width=DROP_GROUP_WIDTH, height=BORDER_HEIGHT)
             border_png_path = os.path.join(BASE_DIR, "border-white.png")
             if os.path.exists(border_png_path):
                 from PIL import Image as PILImage
-                border_img = PILImage.open(border_png_path)
-                bw, bh = border_img.size
-                border_raw = pil_to_dpg_bytes(border_img)
+                with PILImage.open(border_png_path) as border_img:
+                    bw, bh = border_img.size
+                    border_raw = pil_to_dpg_bytes(border_img)
                 dpg.add_static_texture(bw, bh, border_raw, tag="##border_bg",
                                        parent="##texture_registry")
                 dpg.add_image("##border_bg", tag="##border_bg_widget",
                               parent="##drop_area", width=bw, height=bh,
-                              pos=(0, 0))
+                              pos=(BORDER_X, 0))
             else:
                 dpg.add_text("(border image missing)")
 
-            dpg.add_text("Drag & drop image(s) here to remove their backgrounds",
-                         color=(200, 200, 200, 255))
-            dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP, AVIF",
-                         color=(150, 150, 150, 255))
-            dpg.add_button(label="Browse Image(s)", callback=browse_image)
+            # Position the content as a group (setting pos directly on a
+            # button makes Dear PyGui stretch it to the full container width).
+            with dpg.group(tag="##drop_content",
+                           pos=(DROP_CONTENT_X, DROP_CONTENT_Y)):
+                dpg.add_text("Drag & drop image(s) here to remove their backgrounds",
+                             color=(200, 200, 200, 255))
+                dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP, AVIF",
+                             color=(150, 150, 150, 255))
+                dpg.add_button(label="Browse Image(s)", tag="browse_btn",
+                               callback=browse_image, width=150)
 
         # Previews: input on the left, output on the right
         with dpg.group(tag="##image_area", horizontal=True):
@@ -446,10 +527,21 @@ def main():
             dpg.add_text("Processing...", tag="progress_text")
             dpg.add_progress_bar(tag="progress_bar", width=300, default_value=-1.0)
 
-        # Buttons
-        with dpg.group(tag="##buttons", horizontal=True):
-            dpg.add_button(label="Save As...", tag="save_btn",
-                           callback=save_output, enabled=False)
+        # Thumbnails of images waiting in the queue
+        with dpg.group(tag="##queue_section"):
+            dpg.add_text("Queue:", color=(180, 180, 180, 255))
+            with dpg.child_window(tag="##queue_scroll", width=760, height=84,
+                                  horizontal_scrollbar=True, border=False):
+                with dpg.group(tag="##queue_area", horizontal=True):
+                    pass
+
+        # Completed results, each with its own Save As button
+        with dpg.group(tag="##results_section"):
+            dpg.add_text("Completed:", color=(180, 180, 180, 255))
+            with dpg.child_window(tag="##results_scroll", width=760, height=130,
+                                  border=False):
+                with dpg.group(tag="##results_area"):
+                    pass
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
