@@ -6,6 +6,7 @@ import os
 import queue
 import tempfile
 import threading
+from collections import deque
 from pathlib import Path
 
 import dearpygui.dearpygui as dpg
@@ -51,6 +52,8 @@ result_queue = queue.Queue()
 
 # ── Global state ──────────────────────────────────────────────────
 state = {
+    "queue": deque(),
+    "current_path": None,
     "input_image": None,
     "input_image_path": None,
     "output_image": None,
@@ -129,44 +132,13 @@ def install_glfw_drop_handler():
         return False
 
 
-# ── Image loading ────────────────────────────────────────────────
-def load_image_from_path(filepath):
-    """Load an image file, display it, and immediately remove its background."""
-    global state
-
-    if state["processing"]:
-        print("Still processing previous image, ignoring new image")
-        return
-
-    if not filepath:
-        return
-
-    filepath = str(filepath)
-    if not os.path.exists(filepath):
-        print(f"File not found: {filepath}")
-        return
-    if not filepath.lower().endswith(IMAGE_EXTENSIONS):
-        print(f"Unsupported file type: {filepath}")
-        return
-
-    try:
-        pil_img = Image.open(filepath)
-    except Exception as exc:
-        print(f"Failed to open {filepath}: {exc}")
-        return
-
-    state["input_image"] = pil_img
-    state["input_image_path"] = filepath
-    state["output_image"] = None
-    state["processing"] = False
-
+# ── Preview rendering ────────────────────────────────────────────
+def set_input_preview(pil_img):
     raw_bytes = pil_to_dpg_bytes(pil_img)
     w, h = pil_img.size
 
     delete_tagged("input_img_tag")
     delete_tagged("input_texture_tag")
-    delete_tagged("output_img_tag")
-    delete_tagged("output_texture_tag")
 
     tex_tag = unique_tag("##input_texture")
     img_tag = unique_tag("##input_img")
@@ -174,31 +146,133 @@ def load_image_from_path(filepath):
                            parent="##texture_registry")
     pw, ph = preview_size(w, h)
     dpg.add_image(tex_tag, label="Input", tag=img_tag,
-                  parent="##image_area", width=pw, height=ph)
+                  parent="##input_area", width=pw, height=ph)
     state["input_texture_tag"] = tex_tag
     state["input_img_tag"] = img_tag
 
-    if dpg.does_item_exist("save_btn"):
-        dpg.configure_item("save_btn", enabled=False)
 
-    print(f"Loaded image: {filepath}", flush=True)
+def set_output_preview(pil_img):
+    raw_bytes = pil_to_dpg_bytes(pil_img)
+    w, h = pil_img.size
 
-    # Automatically remove the background as soon as an image is added
-    start_processing()
+    delete_tagged("output_img_tag")
+    delete_tagged("output_texture_tag")
+
+    tex_tag = unique_tag("##output_texture")
+    img_tag = unique_tag("##output_img")
+    dpg.add_static_texture(w, h, raw_bytes, tag=tex_tag,
+                           parent="##texture_registry")
+    pw, ph = preview_size(w, h)
+    dpg.add_image(tex_tag, label="Output", tag=img_tag,
+                  parent="##output_area", width=pw, height=ph)
+    state["output_texture_tag"] = tex_tag
+    state["output_img_tag"] = img_tag
+
+
+def unique_output_path(out_dir, input_path):
+    """Build an output filename derived from the input filename."""
+    stem = Path(input_path).stem or "image"
+    candidate = out_dir / f"{stem}_nobg.png"
+    n = 1
+    while candidate.exists():
+        candidate = out_dir / f"{stem}_nobg_{n}.png"
+        n += 1
+    return candidate
+
+
+# ── Image queue ──────────────────────────────────────────────────
+def update_progress_text():
+    if not dpg.does_item_exist("progress_text"):
+        return
+    current = state.get("current_path")
+    if not current:
+        return
+    remaining = len(state["queue"])
+    msg = f"Processing {Path(current).name}..."
+    if remaining:
+        msg += f" ({remaining} more queued)"
+    dpg.set_value("progress_text", msg)
+
+
+def enqueue_images(paths):
+    """Add one or more image files to the processing queue."""
+    added = 0
+    for path in paths:
+        path = str(path)
+        if not os.path.exists(path):
+            print(f"File not found: {path}", flush=True)
+            continue
+        if not path.lower().endswith(IMAGE_EXTENSIONS):
+            print(f"Unsupported file type: {path}", flush=True)
+            continue
+        state["queue"].append(path)
+        added += 1
+
+    if not added:
+        print("No supported image files added", flush=True)
+        return
+
+    print(f"Queued {added} image(s); {len(state['queue'])} pending", flush=True)
+
+    if state["processing"]:
+        update_progress_text()
+    else:
+        process_next_in_queue()
+
+
+def load_image_from_path(filepath):
+    """Backwards-compatible helper to queue a single image."""
+    enqueue_images([filepath])
 
 
 def process_dropped_files(paths):
     """Handle files dropped from the OS file manager."""
+    enqueue_images(paths)
+
+
+def process_next_in_queue():
+    """Start processing the next queued image, if any."""
+    global state
+
     if state["processing"]:
         return
-    for path in paths:
-        if path.lower().endswith(IMAGE_EXTENSIONS):
-            load_image_from_path(path)
-            return
-    print(f"Dropped file(s) not supported: {paths}")
+
+    while state["queue"]:
+        filepath = state["queue"].popleft()
+        try:
+            pil_img = Image.open(filepath)
+        except Exception as exc:
+            print(f"Failed to open {filepath}: {exc}", flush=True)
+            continue
+
+        state["input_image"] = pil_img
+        state["input_image_path"] = filepath
+        state["current_path"] = filepath
+        state["processing"] = True
+
+        set_input_preview(pil_img)
+
+        if dpg.does_item_exist("##progress_area"):
+            dpg.configure_item("##progress_area", show=True)
+        update_progress_text()
+
+        remaining = len(state["queue"])
+        suffix = f" ({remaining} queued)" if remaining else ""
+        print(f"Processing: {filepath}{suffix}", flush=True)
+
+        threading.Thread(
+            target=remove_background, args=(filepath,), daemon=True
+        ).start()
+        return
+
+    # Nothing left to do
+    state["processing"] = False
+    state["current_path"] = None
+    if dpg.does_item_exist("##progress_area"):
+        dpg.configure_item("##progress_area", show=False)
 
 
-# ── Browse image callback ────────────────────────────────────────
+# ── Browse images callback ───────────────────────────────────────
 def browse_image(sender, data):
     try:
         import tkinter as tk
@@ -207,15 +281,15 @@ def browse_image(sender, data):
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        filepath = filedialog.askopenfilename(
-            title="Select image",
+        filepaths = filedialog.askopenfilenames(
+            title="Select image(s)",
             filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp *.avif")],
         )
         root.destroy()
-        if filepath:
-            load_image_from_path(filepath)
+        if filepaths:
+            enqueue_images(filepaths)
     except Exception as exc:
-        print(f"Browse error: {exc}")
+        print(f"Browse error: {exc}", flush=True)
 
 
 # ── Background removal (runs in worker thread) ───────────────────
@@ -231,13 +305,13 @@ def remove_background(input_path):
             tmp.write(output_data)
             temp_output_path = tmp.name
 
-        result_queue.put((True, temp_output_path, None))
+        result_queue.put((input_path, True, temp_output_path, None))
     except Exception as exc:
-        result_queue.put((False, None, str(exc)))
+        result_queue.put((input_path, False, None, str(exc)))
 
 
 # ── Processing completion (main thread) ──────────────────────────
-def on_processing_complete(success, output_path=None, error=None):
+def on_processing_complete(input_path, success, output_path=None, error=None):
     global state
 
     state["processing"] = False
@@ -249,29 +323,14 @@ def on_processing_complete(success, output_path=None, error=None):
         try:
             output_img = Image.open(output_path)
             state["output_image"] = output_img
-
-            raw_bytes = pil_to_dpg_bytes(output_img)
-            w, h = output_img.size
-
-            delete_tagged("output_img_tag")
-            delete_tagged("output_texture_tag")
-
-            tex_tag = unique_tag("##output_texture")
-            img_tag = unique_tag("##output_img")
-            dpg.add_static_texture(w, h, raw_bytes, tag=tex_tag,
-                                   parent="##texture_registry")
-            pw, ph = preview_size(w, h)
-            dpg.add_image(tex_tag, label="Output", tag=img_tag,
-                          parent="##image_area", width=pw, height=ph)
-            state["output_texture_tag"] = tex_tag
-            state["output_img_tag"] = img_tag
+            set_output_preview(output_img)
 
             if dpg.does_item_exist("save_btn"):
                 dpg.configure_item("save_btn", enabled=True)
 
             out_dir = Path.home() / "rembg-imgui-outputs"
             out_dir.mkdir(exist_ok=True)
-            final_path = out_dir / f"output_{Path(output_path).name}"
+            final_path = unique_output_path(out_dir, input_path)
             output_img.save(final_path)
             print(f"Saved output to: {final_path}", flush=True)
 
@@ -281,32 +340,14 @@ def on_processing_complete(success, output_path=None, error=None):
                 pass
 
         except Exception as exc:
-            print(f"Error loading output image: {exc}")
+            print(f"Error loading output image: {exc}", flush=True)
             state["output_image"] = None
 
     elif error:
-        print(f"Error during processing: {error}")
+        print(f"Error during processing {input_path}: {error}", flush=True)
 
-
-# ── Start processing ─────────────────────────────────────────────
-def start_processing():
-    global state
-
-    if state["processing"] or state["input_image"] is None:
-        return
-
-    state["processing"] = True
-
-    if dpg.does_item_exist("##progress_area"):
-        dpg.configure_item("##progress_area", show=True)
-    if dpg.does_item_exist("progress_text"):
-        dpg.set_value("progress_text", "Processing...")
-
-    input_path = state.get("input_image_path")
-    if input_path:
-        threading.Thread(
-            target=remove_background, args=(input_path,), daemon=True
-        ).start()
+    # Continue with the next queued image
+    process_next_in_queue()
 
 
 # ── Save output via dialog ───────────────────────────────────────
@@ -332,9 +373,9 @@ def save_output():
         root.destroy()
         if filepath:
             state["output_image"].save(filepath)
-            print(f"Saved to: {filepath}")
+            print(f"Saved to: {filepath}", flush=True)
     except Exception as exc:
-        print(f"Save error: {exc}")
+        print(f"Save error: {exc}", flush=True)
 
 
 # ── Queue draining (main thread) ─────────────────────────────────
@@ -348,10 +389,10 @@ def drain_queues():
 
     while True:
         try:
-            success, output_path, error = result_queue.get_nowait()
+            input_path, success, output_path, error = result_queue.get_nowait()
         except queue.Empty:
             break
-        on_processing_complete(success, output_path, error)
+        on_processing_complete(input_path, success, output_path, error)
 
 
 # ── Main UI ──────────────────────────────────────────────────────
@@ -387,15 +428,18 @@ def main():
             else:
                 dpg.add_text("(border image missing)")
 
-            dpg.add_text("Drag & drop an image here to remove its background",
+            dpg.add_text("Drag & drop image(s) here to remove their backgrounds",
                          color=(200, 200, 200, 255))
             dpg.add_text("Supported: PNG, JPG, JPEG, WebP, BMP, AVIF",
                          color=(150, 150, 150, 255))
-            dpg.add_button(label="Browse Image", callback=browse_image)
+            dpg.add_button(label="Browse Image(s)", callback=browse_image)
 
-        # Image display area
-        with dpg.group(tag="##image_area"):
-            pass
+        # Previews: input on the left, output on the right
+        with dpg.group(tag="##image_area", horizontal=True):
+            with dpg.group(tag="##input_area"):
+                pass
+            with dpg.group(tag="##output_area"):
+                pass
 
         # Progress area (shown during processing)
         with dpg.group(tag="##progress_area", show=False):

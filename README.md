@@ -6,6 +6,7 @@ A lightweight GUI application for background removal using Dear PyGui (ImGui) an
 
 - Drag & drop images to remove their background (PNG, JPG, JPEG, WebP, BMP, AVIF)
 - Automatic background removal on image load
+- Batch queue: add multiple images; processed one after another
 - Progress bar during processing (indeterminate spinning bar)
 - Save output images
 - Portable executables via PyInstaller (Windows, macOS, Linux)
