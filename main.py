@@ -50,7 +50,29 @@ state = {
     "input_image_path": None,
     "output_image": None,
     "processing": False,
+    "input_texture_tag": None,
+    "input_img_tag": None,
+    "output_texture_tag": None,
+    "output_img_tag": None,
 }
+
+_tag_counter = 0
+
+
+def unique_tag(prefix):
+    """Return a fresh DPG tag. Reusing deleted aliases in the same frame
+    raises 'Alias already exists' in Dear PyGui, so previews use new tags."""
+    global _tag_counter
+    _tag_counter += 1
+    return f"{prefix}_{_tag_counter}"
+
+
+def delete_tagged(key):
+    """Delete a DPG item referenced by state[key] and clear the state slot."""
+    tag = state.get(key)
+    if tag and dpg.does_item_exist(tag):
+        dpg.delete_item(tag)
+    state[key] = None
 
 
 # ── OS file drag & drop via GLFW's native drop callback ───────────
@@ -132,21 +154,20 @@ def load_image_from_path(filepath):
     raw_bytes = pil_to_dpg_bytes(pil_img)
     w, h = pil_img.size
 
-    if dpg.does_item_exist("##input_texture"):
-        dpg.delete_item("##input_texture")
-    dpg.add_static_texture(w, h, raw_bytes, tag="##input_texture",
+    delete_tagged("input_img_tag")
+    delete_tagged("input_texture_tag")
+    delete_tagged("output_img_tag")
+    delete_tagged("output_texture_tag")
+
+    tex_tag = unique_tag("##input_texture")
+    img_tag = unique_tag("##input_img")
+    dpg.add_static_texture(w, h, raw_bytes, tag=tex_tag,
                            parent="##texture_registry")
-
-    if dpg.does_item_exist("##input_img"):
-        dpg.delete_item("##input_img")
     pw, ph = preview_size(w, h)
-    dpg.add_image("##input_texture", label="Input", tag="##input_img",
+    dpg.add_image(tex_tag, label="Input", tag=img_tag,
                   parent="##image_area", width=pw, height=ph)
-
-    if dpg.does_item_exist("##output_img"):
-        dpg.delete_item("##output_img")
-    if dpg.does_item_exist("##output_texture"):
-        dpg.delete_item("##output_texture")
+    state["input_texture_tag"] = tex_tag
+    state["input_img_tag"] = img_tag
 
     if dpg.does_item_exist("save_btn"):
         dpg.configure_item("save_btn", enabled=False)
@@ -222,16 +243,18 @@ def on_processing_complete(success, output_path=None, error=None):
             raw_bytes = pil_to_dpg_bytes(output_img)
             w, h = output_img.size
 
-            if dpg.does_item_exist("##output_texture"):
-                dpg.delete_item("##output_texture")
-            dpg.add_static_texture(w, h, raw_bytes, tag="##output_texture",
-                                   parent="##texture_registry")
+            delete_tagged("output_img_tag")
+            delete_tagged("output_texture_tag")
 
-            if dpg.does_item_exist("##output_img"):
-                dpg.delete_item("##output_img")
+            tex_tag = unique_tag("##output_texture")
+            img_tag = unique_tag("##output_img")
+            dpg.add_static_texture(w, h, raw_bytes, tag=tex_tag,
+                                   parent="##texture_registry")
             pw, ph = preview_size(w, h)
-            dpg.add_image("##output_texture", label="Output", tag="##output_img",
+            dpg.add_image(tex_tag, label="Output", tag=img_tag,
                           parent="##image_area", width=pw, height=ph)
+            state["output_texture_tag"] = tex_tag
+            state["output_img_tag"] = img_tag
 
             if dpg.does_item_exist("save_btn"):
                 dpg.configure_item("save_btn", enabled=True)
