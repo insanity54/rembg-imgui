@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 import dearpygui.dearpygui as dpg
+import numpy as np
 from PIL import Image
 import rembg
 
@@ -28,11 +29,15 @@ def preview_size(width, height, max_size=PREVIEW_MAX_SIZE):
 
 
 def pil_to_dpg_bytes(pil_img):
-    """Convert PIL Image to raw RGBA bytes flipped vertically for Dear PyGui."""
+    """Convert PIL Image to normalized float32 RGBA data for Dear PyGui.
+
+    Dear PyGui 2.x expects texture data as floats in the 0.0-1.0 range.
+    Passing raw 0-255 bytes makes every pixel clamp to white.
+    """
     if pil_img.mode != "RGBA":
         pil_img = pil_img.convert("RGBA")
-    flipped = pil_img.transpose(Image.FLIP_TOP_BOTTOM)
-    return flipped.tobytes("raw", "RGBA")
+    arr = np.asarray(pil_img, dtype=np.float32) / 255.0
+    return arr.flatten()
 
 
 # ── Cross-thread queues (drained on main thread each frame) ───────
