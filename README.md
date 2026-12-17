@@ -39,7 +39,7 @@ Output in `dist/`.
 ## Requirements
 
 - Python 3.10+
-- `rembg`
+- `rembg[cpu]`
 - `dearpygui`
 - `Pillow`
 - `pillow-avif-plugin`
