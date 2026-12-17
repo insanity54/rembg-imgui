@@ -2,6 +2,8 @@
 
 A lightweight GUI application for background removal using Dear PyGui (ImGui) and the `rembg` Python module.
 
+![rembg-imgui screenshot](docs/screenshot.png)
+
 ## Features
 
 - Drag & drop images to remove their background (PNG, JPG, JPEG, WebP, BMP, AVIF)
