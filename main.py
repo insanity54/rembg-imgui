@@ -535,13 +535,12 @@ def main():
                 with dpg.group(tag="##queue_area", horizontal=True):
                     pass
 
-        # Completed results, each with its own Save As button
+        # Completed results, each with its own Save As button.
+        # No inner scroll area: the main window scrolls when the list grows.
         with dpg.group(tag="##results_section"):
             dpg.add_text("Completed:", color=(180, 180, 180, 255))
-            with dpg.child_window(tag="##results_scroll", width=760, height=130,
-                                  border=False):
-                with dpg.group(tag="##results_area"):
-                    pass
+            with dpg.group(tag="##results_area"):
+                pass
 
     dpg.setup_dearpygui()
     dpg.show_viewport()
