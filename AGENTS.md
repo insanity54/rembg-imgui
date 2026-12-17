@@ -38,7 +38,8 @@ Output in `dist/`.
 ## CI/CD
 
 - `nightly.yml`: GitHub Actions workflow for nightly builds on Windows, macOS, Linux.
-- Husky pre-commit hook runs `gh release create` for versioned releases.
+- `release.yml`: creates the semver GitHub release on every push to `main`.
+- Husky pre-commit hook bumps the patch semver in `VERSION`, `main.py`, and `package.json` automatically.
 
 ## Code Style
 
@@ -50,5 +51,5 @@ Output in `dist/`.
 
 1. Create a branch.
 2. Implement changes.
-3. Update `VERSION` file.
-4. Commit and push (pre-commit hook will create GitHub release).
+3. Commit (the pre-commit hook bumps the semver automatically).
+4. Push to `main` (the release workflow creates the GitHub release).

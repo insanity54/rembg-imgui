@@ -1,18 +1,53 @@
 #!/usr/bin/env sh
-. "$(dirname "$0")/h"
+set -e
 
-# Get current version from VERSION file
-VERSION=$(cat VERSION)
+cd "$(git rev-parse --show-toplevel)"
 
-# Check if this is a version bump commit (contains version change)
-if git diff --cached --name-only | grep -q "VERSION"; then
-    echo "Version bump detected: $VERSION"
-    
-    # Create git tag
-    git tag -a "v$VERSION" -m "Release v$VERSION" 2>/dev/null || true
-    
-    # Push to trigger CI
-    # git push origin main --tags
-    
-    echo "Release v$VERSION prepared. Run 'git push origin main --tags' to publish."
-fi
+# Bump the patch version automatically on every commit.
+python3 - <<'PY'
+import re
+from pathlib import Path
+
+version_file = Path("VERSION")
+current = version_file.read_text().strip()
+parts = current.split(".")
+if len(parts) != 3 or not all(p.isdigit() for p in parts):
+    raise SystemExit(f"VERSION is not semantic (x.y.z): {current!r}")
+
+major, minor, patch = (int(p) for p in parts)
+new_version = f"{major}.{minor}.{patch + 1}"
+
+version_file.write_text(f"{new_version}\n")
+
+main_py = Path("main.py")
+text = main_py.read_text()
+text, count = re.subn(
+    r'^VERSION = "[^"]*"',
+    f'VERSION = "{new_version}"',
+    text,
+    count=1,
+    flags=re.M,
+)
+if count == 0:
+    raise SystemExit("Could not find VERSION = ... in main.py")
+main_py.write_text(text)
+
+package_json = Path("package.json")
+text = package_json.read_text()
+text, count = re.subn(
+    r'("version"\s*:\s*")[^"]*(")',
+    rf'\g<1>{new_version}\g<2>',
+    text,
+    count=1,
+)
+if count == 0:
+    raise SystemExit("Could not find version field in package.json")
+package_json.write_text(text)
+
+print(f"Bumped semver to {new_version}")
+PY
+
+git add VERSION main.py package.json
+
+VERSION=$(tr -d '[:space:]' < VERSION)
+echo "Release v$VERSION will be created when this commit is pushed."
