@@ -8,8 +8,10 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  create-release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -17,15 +19,17 @@ jobs:
           fetch-depth: 0
 
       - name: Create semver GitHub release
+        id: version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(tr -d '[:space:]' < VERSION)
           TAG="v$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Version: $VERSION"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; skipping."
+            echo "Release $TAG already exists; will upload assets."
             exit 0
           fi
 
@@ -40,3 +44,65 @@ jobs:
               --generate-notes \
               --target "$GITHUB_SHA"
           fi
+
+  build:
+    needs: create-release
+    name: Build for ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: rembg-imgui-linux
+            exe: dist/main
+          - os: macos-latest
+            asset: rembg-imgui-macos
+            exe: dist/main
+          - os: windows-latest
+            asset: rembg-imgui-windows.exe
+            exe: dist/main.exe
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build executable with PyInstaller
+        shell: bash
+        run: |
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            ADD_LOGO="logo.png;."
+            ADD_BORDER="border-white.png;."
+            ICON_ARG="--icon=logo.ico"
+          else
+            ADD_LOGO="logo.png:."
+            ADD_BORDER="border-white.png:."
+            ICON_ARG="--icon=logo.ico"
+          fi
+          pyinstaller --onefile --windowed $ICON_ARG \
+            --copy-metadata pymatting \
+            --add-data "$ADD_LOGO" \
+            --add-data "$ADD_BORDER" \
+            main.py
+
+      - name: Upload release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSET="${{ matrix.asset }}"
+          EXE="${{ matrix.exe }}"
+          if [ ! -f "$EXE" ]; then
+            echo "Build failed: $EXE not found"
+            exit 1
+          fi
+          cp "$EXE" "$ASSET"
+          gh release upload "${{ needs.create-release.outputs.tag }}" "$ASSET" --clobber
