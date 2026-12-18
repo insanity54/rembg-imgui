@@ -4,6 +4,8 @@
 import ctypes
 import os
 import queue
+import subprocess
+import sys
 import tempfile
 import threading
 from collections import deque
@@ -19,7 +21,7 @@ try:
 except ImportError:
     pass
 
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
@@ -341,8 +343,103 @@ def process_next_in_queue():
         dpg.configure_item("##progress_area", show=False)
 
 
-# ── Browse images callback ───────────────────────────────────────
-def browse_image(sender, data):
+# ── Native file dialogs ──────────────────────────────────────────
+# On Linux, Tk's built-in file dialog looks out of place (and behaves
+# inconsistently in frozen builds). Use the system GTK file chooser via
+# the system Python (which has PyGObject installed) instead.
+GTK_DIALOG_SCRIPT = r'''
+import os
+import sys
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+except Exception as exc:
+    sys.stderr.write(f"gi unavailable: {exc}\n")
+    sys.exit(2)
+
+mode = sys.argv[1]
+title = sys.argv[2]
+initial_name = sys.argv[3] if len(sys.argv) > 3 else ""
+
+action = Gtk.FileChooserAction.OPEN if mode == "open" else Gtk.FileChooserAction.SAVE
+buttons = (
+    "_Cancel", Gtk.ResponseType.CANCEL,
+    "_Open" if mode == "open" else "_Save", Gtk.ResponseType.ACCEPT,
+)
+dlg = Gtk.FileChooserDialog(title=title, transient_for=None, action=action)
+dlg.add_buttons(*buttons)
+dlg.set_modal(True)
+dlg.set_keep_above(True)
+
+if mode == "open":
+    dlg.set_select_multiple(True)
+else:
+    dlg.set_do_overwrite_confirmation(True)
+    if initial_name:
+        dlg.set_current_name(initial_name)
+
+image_filter = Gtk.FileFilter()
+image_filter.set_name("Image files")
+for pat in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.avif"):
+    image_filter.add_pattern(pat)
+dlg.add_filter(image_filter)
+
+all_filter = Gtk.FileFilter()
+all_filter.set_name("All files")
+all_filter.add_pattern("*")
+dlg.add_filter(all_filter)
+
+resp = dlg.run()
+if resp == Gtk.ResponseType.ACCEPT:
+    if mode == "open":
+        for path in dlg.get_filenames() or []:
+            print(path)
+    else:
+        print(dlg.get_filename() or "")
+dlg.destroy()
+'''
+
+
+def _run_native_gtk_dialog(mode, title, initial_name=""):
+    """Run GTK file chooser in the system Python.
+
+    Returns list of paths for "open" (empty on cancel), path string for
+    "save" (empty on cancel), or None if GTK/system Python is unavailable.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    system_python = "/usr/bin/python3"
+    if not os.path.exists(system_python):
+        return None
+    try:
+        result = subprocess.run(
+            [system_python, "-c", GTK_DIALOG_SCRIPT, mode, title, initial_name],
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    except Exception as exc:
+        print(f"Native file dialog failed: {exc}", flush=True)
+        return None
+    if result.returncode == 2:
+        # PyGObject/GTK unavailable in system Python
+        return None
+    if result.returncode != 0:
+        print(f"Native file dialog error: {result.stderr.strip()}",
+              flush=True)
+        return None
+    lines = [line for line in result.stdout.splitlines() if line.strip()]
+    if mode == "open":
+        return lines
+    return lines[0] if lines else ""
+
+
+def open_image_dialog(title="Select image(s)"):
+    paths = _run_native_gtk_dialog("open", title)
+    if paths is not None:
+        return paths
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -350,11 +447,46 @@ def browse_image(sender, data):
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        filepaths = filedialog.askopenfilenames(
-            title="Select image(s)",
+        files = filedialog.askopenfilenames(
+            title=title,
             filetypes=[("Image files", "*.png *.jpg *.jpeg *.webp *.bmp *.avif")],
         )
         root.destroy()
+        return list(files) if files else []
+    except Exception as exc:
+        print(f"Browse error: {exc}", flush=True)
+        return []
+
+
+def save_image_dialog(title="Save image", initial_name="image.png"):
+    path = _run_native_gtk_dialog("save", title, initial_name)
+    if path is not None:
+        return path
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        filepath = filedialog.asksaveasfilename(
+            title=title,
+            initialfile=initial_name,
+            defaultextension=".png",
+            filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
+                       ("AVIF Image", "*.avif")],
+        )
+        root.destroy()
+        return filepath or ""
+    except Exception as exc:
+        print(f"Save dialog error: {exc}", flush=True)
+        return ""
+
+
+# ── Browse images callback ───────────────────────────────────────
+def browse_image(sender, data):
+    try:
+        filepaths = open_image_dialog("Select image(s)")
         if filepaths:
             enqueue_images(filepaths)
     except Exception as exc:
@@ -426,27 +558,17 @@ def save_output(sender=None, app_data=None, user_data=None):
         return
 
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        root.withdraw()
-        root.attributes("-topmost", True)
-        filepath = filedialog.asksaveasfilename(
-            title="Save image",
-            initialfile=Path(source_path).name,
-            defaultextension=".png",
-            filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
-                       ("AVIF Image", "*.avif")],
-        )
-        root.destroy()
-        if filepath:
-            img = Image.open(source_path)
-            ext = os.path.splitext(filepath)[1].lower()
-            if ext in (".jpg", ".jpeg") and img.mode in ("RGBA", "LA"):
-                img = img.convert("RGB")
-            img.save(filepath)
-            print(f"Saved to: {filepath}", flush=True)
+        filepath = save_image_dialog("Save image", Path(source_path).name)
+        if not filepath:
+            return
+        if not os.path.splitext(filepath)[1]:
+            filepath += ".png"
+        img = Image.open(source_path)
+        ext = os.path.splitext(filepath)[1].lower()
+        if ext in (".jpg", ".jpeg") and img.mode in ("RGBA", "LA"):
+            img = img.convert("RGB")
+        img.save(filepath)
+        print(f"Saved to: {filepath}", flush=True)
     except Exception as exc:
         print(f"Save error: {exc}", flush=True)
 
