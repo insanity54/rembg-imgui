@@ -21,7 +21,7 @@ try:
 except ImportError:
     pass
 
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
