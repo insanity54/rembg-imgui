@@ -13,9 +13,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin macOS to the Intel runner image: arm64 macOS hosted runners
-        # frequently fail to be acquired due to capacity constraints.
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        # Pin macOS to macOS 15 (arm64) instead of macos-latest (macOS 26):
+        # the latest arm64 image pool is often capacity-constrained and jobs
+        # are cancelled before starting. Intel runners lack dearpygui wheels.
+        os: [ubuntu-latest, macos-15, windows-latest]
         python-version: ['3.12']
     steps:
       - name: Checkout repository
