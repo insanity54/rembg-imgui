@@ -19,7 +19,10 @@ jobs:
         # Push builds are handled by release.yml; running this workflow on
         # push as well caused concurrent arm64 macOS runner requests that
         # were intermittently cancelled by GitHub's hosted runner shortage.
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Use the Intel macOS runner (separate, available capacity pool);
+        # requirements.txt pins dearpygui 2.1.1 there, the last version with
+        # macOS x86_64 wheels.
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
         python-version: ['3.12']
     steps:
       - name: Checkout repository
