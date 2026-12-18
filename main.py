@@ -21,7 +21,7 @@ try:
 except ImportError:
     pass
 
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
@@ -206,11 +206,15 @@ def add_result_row(input_path, saved_output_path, output_img):
 
     dpg.add_static_texture(tw, th, raw_bytes, tag=tex_tag,
                            parent="##texture_registry")
+    input_dir = str(Path(input_path).expanduser().resolve().parent)
     with dpg.group(tag=row_tag, parent="##results_area", horizontal=True):
         dpg.add_image(tex_tag, tag=thumb_tag, width=tw, height=th)
         dpg.add_text(Path(input_path).name)
-        dpg.add_button(label="Save As...", tag=btn_tag,
-                       callback=save_output, user_data=str(saved_output_path))
+        dpg.add_button(
+            label="Save As...", tag=btn_tag, callback=save_output,
+            user_data={"source": str(saved_output_path),
+                       "initial_dir": input_dir},
+        )
 
 
 # ── Image queue ──────────────────────────────────────────────────
@@ -362,6 +366,7 @@ except Exception as exc:
 mode = sys.argv[1]
 title = sys.argv[2]
 initial_name = sys.argv[3] if len(sys.argv) > 3 else ""
+initial_dir = sys.argv[4] if len(sys.argv) > 4 else ""
 
 action = Gtk.FileChooserAction.OPEN if mode == "open" else Gtk.FileChooserAction.SAVE
 buttons = (
@@ -372,6 +377,9 @@ dlg = Gtk.FileChooserDialog(title=title, transient_for=None, action=action)
 dlg.add_buttons(*buttons)
 dlg.set_modal(True)
 dlg.set_keep_above(True)
+
+if initial_dir and os.path.isdir(initial_dir):
+    dlg.set_current_folder(initial_dir)
 
 if mode == "open":
     dlg.set_select_multiple(True)
@@ -402,7 +410,7 @@ dlg.destroy()
 '''
 
 
-def _run_native_gtk_dialog(mode, title, initial_name=""):
+def _run_native_gtk_dialog(mode, title, initial_name="", initial_dir=""):
     """Run GTK file chooser in the system Python.
 
     Returns list of paths for "open" (empty on cancel), path string for
@@ -415,7 +423,8 @@ def _run_native_gtk_dialog(mode, title, initial_name=""):
         return None
     try:
         result = subprocess.run(
-            [system_python, "-c", GTK_DIALOG_SCRIPT, mode, title, initial_name],
+            [system_python, "-c", GTK_DIALOG_SCRIPT, mode, title,
+             initial_name, initial_dir],
             capture_output=True,
             text=True,
             timeout=600,
@@ -458,8 +467,9 @@ def open_image_dialog(title="Select image(s)"):
         return []
 
 
-def save_image_dialog(title="Save image", initial_name="image.png"):
-    path = _run_native_gtk_dialog("save", title, initial_name)
+def save_image_dialog(title="Save image", initial_name="image.png",
+                      initial_dir=""):
+    path = _run_native_gtk_dialog("save", title, initial_name, initial_dir)
     if path is not None:
         return path
     try:
@@ -469,13 +479,16 @@ def save_image_dialog(title="Save image", initial_name="image.png"):
         root = tk.Tk()
         root.withdraw()
         root.attributes("-topmost", True)
-        filepath = filedialog.asksaveasfilename(
-            title=title,
-            initialfile=initial_name,
-            defaultextension=".png",
-            filetypes=[("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
-                       ("AVIF Image", "*.avif")],
-        )
+        kwargs = {
+            "title": title,
+            "initialfile": initial_name,
+            "defaultextension": ".png",
+            "filetypes": [("PNG Image", "*.png"), ("JPEG Image", "*.jpg"),
+                          ("AVIF Image", "*.avif")],
+        }
+        if initial_dir and os.path.isdir(initial_dir):
+            kwargs["initialdir"] = initial_dir
+        filepath = filedialog.asksaveasfilename(**kwargs)
         root.destroy()
         return filepath or ""
     except Exception as exc:
@@ -552,13 +565,21 @@ def on_processing_complete(input_path, success, output_path=None, error=None):
 
 # ── Save output via dialog ───────────────────────────────────────
 def save_output(sender=None, app_data=None, user_data=None):
-    source_path = user_data
+    if isinstance(user_data, dict):
+        source_path = user_data.get("source")
+        initial_dir = user_data.get("initial_dir", "")
+    else:
+        source_path = user_data
+        initial_dir = ""
+
     if not source_path or not os.path.exists(str(source_path)):
         print(f"Save error: missing output file: {source_path}", flush=True)
         return
 
     try:
-        filepath = save_image_dialog("Save image", Path(source_path).name)
+        filepath = save_image_dialog(
+            "Save image", Path(source_path).name, initial_dir
+        )
         if not filepath:
             return
         if not os.path.splitext(filepath)[1]:
