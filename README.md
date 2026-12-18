@@ -2,7 +2,7 @@
 
 A lightweight GUI application for background removal using Dear PyGui (ImGui) and the `rembg` Python module.
 
-![rembg-imgui screenshot](docs/screenshot.png)
+![rembg-imgui screenshot](docs/screenshot2.png)
 
 ## Features
 
