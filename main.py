@@ -21,7 +21,7 @@ try:
 except ImportError:
     pass
 
-VERSION = "0.1.10"
+VERSION = "0.1.11"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".avif")
@@ -539,8 +539,15 @@ def on_processing_complete(input_path, success, output_path=None, error=None):
             state["output_image"] = output_img
             set_output_preview(output_img)
 
-            out_dir = Path.home() / "rembg-imgui-outputs"
-            out_dir.mkdir(exist_ok=True)
+            autosave_next = (
+                dpg.does_item_exist("autosave_checkbox")
+                and bool(dpg.get_value("autosave_checkbox"))
+            )
+            if autosave_next:
+                out_dir = Path(input_path).expanduser().resolve().parent
+            else:
+                out_dir = Path.home() / "rembg-imgui-outputs"
+                out_dir.mkdir(parents=True, exist_ok=True)
             final_path = unique_output_path(out_dir, input_path)
             output_img.save(final_path)
             print(f"Saved output to: {final_path}", flush=True)
@@ -657,6 +664,14 @@ def main():
                              color=(150, 150, 150, 255))
                 dpg.add_button(label="Browse Image(s)", tag="browse_btn",
                                callback=browse_image, width=150)
+
+        # Settings
+        with dpg.group(tag="##settings"):
+            dpg.add_checkbox(
+                label="Auto-save next to input image (*_nobg.png)",
+                tag="autosave_checkbox",
+                default_value=False,
+            )
 
         # Previews: input on the left, output on the right
         with dpg.group(tag="##image_area", horizontal=True):
